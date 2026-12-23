@@ -90,6 +90,8 @@ class GritCppEmitter {
 	String pointer_arguments(const GritStatement &p_statement, int p_first, const LocalVector<Variant::Type> &p_types, Scope &r_scope);
 	String constant_slot(int p_constant);
 	String script_value(const GritType &p_type);
+	static String type_initializer(const GritType &p_type);
+	static String emit_types(const GritFunction &p_function, const String &p_symbol);
 	String string_name(const StringName &p_name);
 	void guard_members(const GritStatement &p_statement, Scope &r_scope);
 	void assign_value(const GritOperand &p_target, const String &p_expression, Variant::Type p_storage, Scope &r_scope, LocalVector<String> &r_core);

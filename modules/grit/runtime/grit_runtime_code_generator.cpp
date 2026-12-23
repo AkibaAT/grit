@@ -18,6 +18,12 @@ void GritRuntimeCodeGenerator::attach(GDScript *p_script, GDScriptFunction *p_fu
 		native_function->constants(p_script, constants);
 		GritRuntimeAccess::set_native_constants(p_function, constants);
 	}
+	if (native_function->types) {
+		Vector<GDScriptDataType> parameters;
+		GDScriptDataType return_type;
+		native_function->types(p_script, parameters, return_type);
+		GritRuntimeAccess::set_types(p_function, parameters, return_type);
+	}
 	p_function->set_native_call(native_function->call);
 	print_verbose(vformat("Grit: running \"%s\" natively.", p_key));
 }

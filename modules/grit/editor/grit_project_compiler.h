@@ -1,5 +1,7 @@
 #pragma once
 
+#include "grit_script_stripper.h"
+
 #include "grit/compiler/grit_ir.h"
 
 #include "core/object/ref_counted.h"
@@ -35,7 +37,9 @@ private:
 	static bool may_contain_builtin_scripts(const String &p_path);
 	static void collect_builtin_scripts(const Variant &p_value, const String &p_owner_path, HashSet<const Object *> &r_visited, Vector<ScriptSource> &r_sources);
 	static String compute_fingerprint(const Vector<ScriptSource> &p_sources, bool p_strip);
-	static HashSet<String> strippable_functions(const LocalVector<GritFunction> &p_functions);
+	static bool describe_lambdas(const LocalVector<GritFunction> &p_functions, uint32_t p_root, GritStrippableFunction &r_function, uint32_t &r_first);
+	static HashMap<String, GritStrippableFunction> strippable_functions(const LocalVector<GritFunction> &p_functions);
+	static int mark_stripped(const HashMap<String, int> &p_stripped, LocalVector<GritFunction> &r_functions);
 	static Error compile_script(const ScriptSource &p_source, LocalVector<GritFunction> &r_functions);
 
 public:

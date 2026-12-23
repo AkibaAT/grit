@@ -51,7 +51,7 @@ void GritRegistry::set_fingerprint(const String &p_fingerprint) {
 	fingerprint = p_fingerprint;
 }
 
-void GritRegistry::add_function(const String &p_key, const String &p_signature, GDScriptFunction::NativeCall p_call, ConstantsFactory p_constants, bool p_is_stripped) {
+void GritRegistry::add_function(const String &p_key, const String &p_signature, GDScriptFunction::NativeCall p_call, ConstantsFactory p_constants, bool p_is_stripped, TypesFactory p_types) {
 	ERR_FAIL_NULL(p_call);
 	if (ambiguous_keys.has(p_key)) {
 		return;
@@ -67,6 +67,7 @@ void GritRegistry::add_function(const String &p_key, const String &p_signature, 
 	function.call = p_call;
 	function.constants = p_constants;
 	function.is_stripped = p_is_stripped;
+	function.types = p_types;
 	functions.insert(p_key, function);
 }
 

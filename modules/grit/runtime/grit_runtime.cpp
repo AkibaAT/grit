@@ -288,6 +288,7 @@ static int root_path_length(const GDScript *p_context_root, const String &p_refe
 	return separator < 0 ? p_reference.length() : separator;
 }
 
+// Runs while p_context compiles; a full load could reset it.
 Variant load_script(const GDScript *p_context, const String &p_reference) {
 	const GDScript *context_root = root_of(p_context);
 	const int root_length = root_path_length(context_root, p_reference);
@@ -297,7 +298,13 @@ Variant load_script(const GDScript *p_context, const String &p_reference) {
 	if (context_root && context_root->get_script_path() == path) {
 		root = Ref<GDScript>(const_cast<GDScript *>(context_root));
 	} else {
-		root = GDScriptCache::get_cached_script(path);
+		if (context_root && path.get_extension() == "gd") {
+			Error error = OK;
+			root = GDScriptCache::get_shallow_script(path, error, context_root->get_script_path());
+		}
+		if (root.is_null()) {
+			root = GDScriptCache::get_cached_script(path);
+		}
 		if (root.is_null()) {
 			root = ResourceLoader::load(path);
 		}
@@ -315,6 +322,40 @@ Variant load_script(const GDScript *p_context, const String &p_reference) {
 		current = subclass ? subclass->ptr() : nullptr;
 	}
 	return Variant(current);
+}
+
+GDScriptDataType builtin_type(Variant::Type p_type, std::initializer_list<GDScriptDataType> p_elements) {
+	GDScriptDataType type;
+	type.kind = GDScriptDataType::BUILTIN;
+	type.builtin_type = p_type;
+	for (const GDScriptDataType &element : p_elements) {
+		type.container_element_types.push_back(element);
+	}
+	return type;
+}
+
+GDScriptDataType native_type(const StringName &p_class) {
+	GDScriptDataType type;
+	type.kind = GDScriptDataType::NATIVE;
+	type.builtin_type = Variant::OBJECT;
+	type.native_type = p_class;
+	return type;
+}
+
+// A script's own classes hold no reference, which would cycle.
+GDScriptDataType script_type(const GDScript *p_context, const String &p_reference, const StringName &p_native_class) {
+	const Ref<Script> script = load_script(p_context, p_reference);
+	ERR_FAIL_COND_V_MSG(script.is_null(), GDScriptDataType(), vformat("Grit: could not load the type \"%s\".", p_reference));
+	const GDScript *gdscript = Object::cast_to<GDScript>(script.ptr());
+	GDScriptDataType type;
+	type.kind = gdscript ? GDScriptDataType::GDSCRIPT : GDScriptDataType::SCRIPT;
+	type.builtin_type = Variant::OBJECT;
+	type.native_type = p_native_class;
+	type.script_type = script.ptr();
+	if (!gdscript || root_of(gdscript) != root_of(p_context)) {
+		type.script_type_ref = script;
+	}
+	return type;
 }
 
 Variant engine_singleton(const StringName &p_name) {

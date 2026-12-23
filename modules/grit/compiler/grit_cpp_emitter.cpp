@@ -2599,6 +2599,35 @@ String GritCppEmitter::emit_function(const GritFunction &p_function, const Strin
 	return output.as_string();
 }
 
+String GritCppEmitter::type_initializer(const GritType &p_type) {
+	switch (p_type.kind) {
+		case GritType::Kind::VARIANT:
+			return "GDScriptDataType()";
+		case GritType::Kind::BUILTIN: {
+			PackedStringArray elements;
+			for (const GritType &element : p_type.elements) {
+				elements.push_back(type_initializer(element));
+			}
+			return "GritRuntime::builtin_type(static_cast<Variant::Type>(" + itos(p_type.builtin_type) + "), { " + String(", ").join(elements) + " })";
+		}
+		case GritType::Kind::NATIVE:
+			return "GritRuntime::native_type(StringName(" + string_literal(p_type.native_type) + "))";
+		case GritType::Kind::SCRIPT:
+			return "GritRuntime::script_type(p_script, " + string_literal(p_type.script) + ", StringName(" + string_literal(p_type.native_type) + "))";
+	}
+	return "GDScriptDataType()";
+}
+
+String GritCppEmitter::emit_types(const GritFunction &p_function, const String &p_symbol) {
+	String text = "void " + p_symbol + "(const GDScript *p_script, Vector<GDScriptDataType> &r_parameters, GDScriptDataType &r_return) {\n";
+	for (const GritVariable &variable : p_function.variables) {
+		if (variable.role == GritVariable::Role::PARAMETER) {
+			text += "\tr_parameters.push_back(" + type_initializer(p_function.types[variable.type]) + ");\n";
+		}
+	}
+	return text + "\tr_return = " + type_initializer(p_function.types[p_function.return_type]) + ";\n}\n";
+}
+
 bool GritCppEmitter::is_direct_callable(const GritFunction &p_function) {
 	return p_function.await_count == 0 && p_function.rest_variable < 0;
 }
@@ -2660,6 +2689,10 @@ String GritCppEmitter::emit_script_file(const String &p_script_path, const Local
 		file.append(emitter.emit_function(p_functions[i], symbols[i], constants_symbol));
 		file.append("\n");
 		constants_symbols.push_back(constants_symbol);
+		if (p_functions[i].restores_types) {
+			file.append(emit_types(p_functions[i], symbols[i] + "_types"));
+			file.append("\n");
+		}
 	}
 
 	file.append("}\n\n");
@@ -2669,7 +2702,7 @@ String GritCppEmitter::emit_script_file(const String &p_script_path, const Local
 		const String raw_key = grit_function.registry_key.is_empty() ? GritRegistry::make_key(grit_function.script_path, grit_function.name, grit_function.initial_line) : grit_function.registry_key;
 		const String key = p_obfuscate ? GritRegistry::obfuscate_key(raw_key) : raw_key;
 		const String constants = constants_symbols[i].is_empty() ? String("nullptr") : "&" + constants_symbols[i];
-		file.append("\tr_registry.add_function(" + string_literal(key) + ", " + string_literal(grit_function.signature) + ", &" + symbols[i] + ", " + constants + ", " + String(grit_function.is_stripped ? "true" : "false") + ");\n");
+		file.append("\tr_registry.add_function(" + string_literal(key) + ", " + string_literal(grit_function.signature) + ", &" + symbols[i] + ", " + constants + ", " + String(grit_function.is_stripped ? "true" : "false") + (grit_function.restores_types ? ", &" + symbols[i] + "_types" : String()) + ");\n");
 	}
 	file.append("}\n");
 	return file.as_string();

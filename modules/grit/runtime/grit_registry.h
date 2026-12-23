@@ -13,12 +13,14 @@ public:
 	static constexpr const char *STRIPPED_FLAG = "stripped";
 
 	typedef void (*ConstantsFactory)(const GDScript *p_script, Vector<Variant> &r_constants);
+	typedef void (*TypesFactory)(const GDScript *p_script, Vector<GDScriptDataType> &r_parameters, GDScriptDataType &r_return);
 
 	struct NativeFunction {
 		String signature;
 		GDScriptFunction::NativeCall call = nullptr;
 		ConstantsFactory constants = nullptr;
 		bool is_stripped = false;
+		TypesFactory types = nullptr;
 	};
 
 private:
@@ -46,7 +48,7 @@ public:
 
 	void set_fingerprint(const String &p_fingerprint);
 	void set_keys_obfuscated(bool p_obfuscated) { keys_obfuscated = p_obfuscated; }
-	void add_function(const String &p_key, const String &p_signature, GDScriptFunction::NativeCall p_call, ConstantsFactory p_constants = nullptr, bool p_is_stripped = false);
+	void add_function(const String &p_key, const String &p_signature, GDScriptFunction::NativeCall p_call, ConstantsFactory p_constants = nullptr, bool p_is_stripped = false, TypesFactory p_types = nullptr);
 	const NativeFunction *find(const String &p_key, const String &p_signature) const;
 	bool is_stripped(const String &p_key) const;
 

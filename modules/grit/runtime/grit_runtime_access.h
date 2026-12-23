@@ -29,6 +29,11 @@ public:
 	static _FORCE_INLINE_ GDScript *get_function_script(const GDScriptFunction *p_function) { return p_function->_script; }
 	static _FORCE_INLINE_ const Variant *get_native_constants(const GDScriptFunction *p_function) { return p_function->native_constants.ptr(); }
 	static _FORCE_INLINE_ void set_native_constants(GDScriptFunction *p_function, const Vector<Variant> &p_constants) { p_function->native_constants = p_constants; }
+	static void set_types(GDScriptFunction *p_function, const Vector<GDScriptDataType> &p_parameters, const GDScriptDataType &p_return) {
+		ERR_FAIL_COND(p_parameters.size() != p_function->argument_types.size());
+		p_function->argument_types = p_parameters;
+		p_function->return_type = p_return;
+	}
 	static _FORCE_INLINE_ const GDScriptDataType &get_argument_type(const GDScriptFunction *p_function, int p_index) { return p_function->argument_types[p_index]; }
 #if GRIT_GODOT_AT_LEAST(4, 8)
 	static _FORCE_INLINE_ Variant get_default_return(GDScriptFunction *p_function) { return GDScriptHelper::construct_empty_value_for_data_type(p_function->return_type); }

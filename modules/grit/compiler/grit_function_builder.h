@@ -49,7 +49,6 @@ class GritFunctionBuilder {
 	int statement_start_index = 0;
 	bool body_started = false;
 	int default_argument_count = 0;
-	int lambda_count = 0;
 
 	static Variant::Type storage_for_type(const GDScriptDataType &p_type);
 	static bool has_builtin_type(const Address &p_address);

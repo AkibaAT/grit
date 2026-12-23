@@ -1,7 +1,7 @@
 extends RefCounted
 ## The probe of a stripped export. A stripped pack must hold this script with its function bodies cut out, in every
-## script export mode: text, binary tokens and compressed binary tokens. The marker is spelled only in the body of
-## marker(), so the pack's copy of this script holds it exactly when the pack is not stripped.
+## script export mode: text, binary tokens and compressed binary tokens. Each marker is spelled only in the body that
+## returns it, so the pack's copy of this script holds it exactly when the pack is not stripped.
 
 const SCRIPT_PATH := "res://strip_probe.gd"
 const FINGERPRINT_PATH := "res://.godot/grit/fingerprint"
@@ -12,13 +12,29 @@ static func marker() -> String:
 	return "grit strip probe: this body ships only in a pack that is not stripped"
 
 
-## Whether the pack's copy of this script holds the marker exactly when the fingerprint grit adds to the pack does not
+static func one_line_marker() -> String: return "grit strip probe: this one-line body ships only in a pack that is not stripped"
+
+
+static func lambda_markers() -> Array:
+	var inner := func() -> String: return "grit strip probe: this lambda ships only in a pack that is not stripped"
+	return ["grit strip probe: this body with a lambda ships only in a pack that is not stripped", inner.call()]
+
+
+static func markers() -> Array:
+	return [marker(), one_line_marker()] + lambda_markers()
+
+
+## Whether the pack's copy of this script holds the markers exactly when the fingerprint grit adds to the pack does not
 ## say "stripped". In the editor the scripts are the project's own files, so there is nothing to check.
 static func matches_pack() -> bool:
 	if OS.has_feature("editor"):
 		return true
 	var stripped := FileAccess.get_file_as_string(FINGERPRINT_PATH).strip_edges().split("\n").has(STRIPPED_FLAG)
-	return contains(pack_copy(), marker().to_utf8_buffer()) != stripped
+	var copy := pack_copy()
+	for text: String in markers():
+		if contains(copy, text.to_utf8_buffer()) == stripped:
+			return false
+	return true
 
 
 ## This script as the pack holds it: the text in the text mode, otherwise the token buffer of its .gdc, which starts

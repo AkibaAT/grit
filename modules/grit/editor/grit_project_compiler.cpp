@@ -13,7 +13,7 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 
-static constexpr const char *GRIT_FORMAT_VERSION = "grit-format-6";
+static constexpr const char *GRIT_FORMAT_VERSION = "grit-format-7";
 
 void GritProjectCompiler::collect_files(const HashSet<String> &p_paths, Vector<String> &r_scripts, Vector<String> &r_resources) {
 	for (const String &path : p_paths) {
@@ -108,24 +108,143 @@ String GritProjectCompiler::compute_fingerprint(const Vector<ScriptSource> &p_so
 	return String::hex_encode_buffer(hash, 32);
 }
 
-HashSet<String> GritProjectCompiler::strippable_functions(const LocalVector<GritFunction> &p_functions) {
-	HashSet<String> lambda_roots;
-	for (const GritFunction &function : p_functions) {
-		const int separator = function.registry_key.find(">");
-		if (separator >= 0) {
-			lambda_roots.insert(function.registry_key.substr(0, separator));
+static bool is_lambda(const GritFunction &p_function) {
+	return p_function.registry_key.contains(">");
+}
+
+// Rebuilds the lambda tree; r_first skips those in default arguments.
+bool GritProjectCompiler::describe_lambdas(const LocalVector<GritFunction> &p_functions, uint32_t p_root, GritStrippableFunction &r_function, uint32_t &r_first) {
+	const GritFunction &root = p_functions[p_root];
+	LocalVector<GritStrippableFunction::Lambda> lambdas;
+	LocalVector<int> open;
+	const auto take = [&](const GritFunction &p_creator, LocalVector<int> &r_taken) {
+		const uint32_t count = p_creator.lambda_captures.size();
+		if (open.size() < count) {
+			return false;
 		}
+		for (uint32_t i = 0; i < count; i++) {
+			const int lambda = open[open.size() - count + i];
+			lambdas[lambda].captures = p_creator.lambda_captures[i];
+			lambdas[lambda].parameters -= lambdas[lambda].captures;
+			r_taken.push_back(lambda);
+		}
+		open.resize(open.size() - count);
+		return true;
+	};
+
+	for (uint32_t i = p_root + 1; i < p_functions.size() && is_lambda(p_functions[i]); i++) {
+		const GritFunction &function = p_functions[i];
+		if (!function.is_supported()) {
+			return false;
+		}
+		GritStrippableFunction::Lambda lambda;
+		const String name = function.name;
+		lambda.name = name.begins_with("<") ? String() : name;
+		lambda.parameters = function.parameter_count;
+		lambda.optional_parameters = function.optional_parameter_count;
+		lambda.has_rest = function.rest_variable >= 0;
+		if (!take(function, lambda.lambdas)) {
+			return false;
+		}
+		open.push_back(lambdas.size());
+		lambdas.push_back(lambda);
 	}
-	HashSet<String> strippable;
-	for (const GritFunction &function : p_functions) {
-		const bool is_root = !function.registry_key.contains(">");
+	LocalVector<int> roots;
+	if (!take(root, roots) || !open.is_empty()) {
+		return false;
+	}
+
+	const int signature_lambdas = root.default_argument_lambda_count > 0 ? roots[root.default_argument_lambda_count - 1] + 1 : 0;
+	r_first = p_root + 1 + signature_lambdas;
+	for (uint32_t i = root.default_argument_lambda_count; i < roots.size(); i++) {
+		r_function.roots.push_back(roots[i] - signature_lambdas);
+	}
+	for (uint32_t i = signature_lambdas; i < lambdas.size(); i++) {
+		for (int &lambda : lambdas[i].lambdas) {
+			lambda -= signature_lambdas;
+		}
+		r_function.lambdas.push_back(lambdas[i]);
+	}
+	return true;
+}
+
+HashMap<String, GritStrippableFunction> GritProjectCompiler::strippable_functions(const LocalVector<GritFunction> &p_functions) {
+	HashMap<String, GritStrippableFunction> strippable;
+	for (uint32_t i = 0; i < p_functions.size(); i++) {
+		const GritFunction &function = p_functions[i];
 		const String name = function.name;
 		const bool is_accessor = name.begins_with("@") && (name.ends_with("_setter") || name.ends_with("_getter"));
-		if (is_root && function.is_supported() && (!name.begins_with("@") || is_accessor) && !lambda_roots.has(function.registry_key)) {
-			strippable.insert(GritScriptStripper::function_id(function.class_path, function.name));
+		if (is_lambda(function) || !function.is_supported() || (name.begins_with("@") && !is_accessor)) {
+			continue;
+		}
+		GritStrippableFunction description;
+		uint32_t first = 0;
+		if (describe_lambdas(p_functions, i, description, first)) {
+			description.preloads = function.preloads;
+			for (uint32_t j = i + 1; j < p_functions.size() && is_lambda(p_functions[j]); j++) {
+				for (const String &path : p_functions[j].preloads) {
+					if (!description.preloads.has(path)) {
+						description.preloads.push_back(path);
+					}
+				}
+			}
+			strippable.insert(GritScriptStripper::function_id(function.class_path, function.name), description);
 		}
 	}
 	return strippable;
+}
+
+// Lambdas take the key and signature their stub compiles to.
+int GritProjectCompiler::mark_stripped(const HashMap<String, int> &p_stripped, LocalVector<GritFunction> &r_functions) {
+	int count = 0;
+	for (uint32_t i = 0; i < r_functions.size(); i++) {
+		const int *line = is_lambda(r_functions[i]) ? nullptr : p_stripped.getptr(GritScriptStripper::function_id(r_functions[i].class_path, r_functions[i].name));
+		if (!line) {
+			continue;
+		}
+		GritStrippableFunction description;
+		uint32_t first = 0;
+		if (!describe_lambdas(r_functions, i, description, first)) {
+			continue;
+		}
+		r_functions[i].is_stripped = true;
+		count++;
+
+		HashMap<String, int> ordinals;
+		for (uint32_t j = i + 1; j < r_functions.size() && is_lambda(r_functions[j]); j++) {
+			GritFunction &lambda = r_functions[j];
+			const int lambda_line = j < first ? lambda.initial_line : *line;
+			const int ordinal = ordinals[vformat("%s:%d", lambda.name, lambda_line)]++;
+			lambda.registry_key = GritRegistry::make_lambda_key(r_functions[i].registry_key, lambda.name, lambda_line, ordinal);
+			if (j < first) {
+				continue;
+			}
+			GritFunctionSignature signature;
+			signature.is_static = lambda.signature.begins_with("static ");
+			signature.parameter_types.resize(lambda.parameter_count);
+			signature.optional_parameter_count = lambda.optional_parameter_count;
+			lambda.signature = signature.describe();
+			lambda.restores_types = true;
+			lambda.is_stripped = true;
+			count++;
+		}
+	}
+	return count;
+}
+
+// Abstract functions have no code to run.
+static void collect_abstract_functions(const GDScriptParser::ClassNode *p_class, const String &p_class_path, HashSet<String> &r_functions) {
+	for (const GDScriptParser::ClassNode::Member &member : p_class->members) {
+		if (member.type == GDScriptParser::ClassNode::Member::CLASS) {
+			collect_abstract_functions(member.m_class, p_class_path + "::" + String(member.m_class->identifier->name), r_functions);
+		} else if (member.type == GDScriptParser::ClassNode::Member::FUNCTION) {
+			for (const GDScriptParser::AnnotationNode *annotation : member.function->annotations) {
+				if (annotation->name == SNAME("@abstract")) {
+					r_functions.insert(GritScriptStripper::function_id(p_class_path, member.function->identifier->name));
+				}
+			}
+		}
+	}
 }
 
 static void collect_untyped_returns(const GDScriptParser::ClassNode *p_class, const String &p_class_path, GritScriptRecording &r_recording) {
@@ -164,8 +283,10 @@ Error GritProjectCompiler::compile_script(const ScriptSource &p_source, LocalVec
 	}
 
 	GritScriptRecording recording(script.ptr());
+	HashSet<String> abstract_functions;
 	GDScriptParser parser;
 	if (parser.parse(p_source.code, p_source.path, false) == OK) {
+		collect_abstract_functions(parser.get_tree(), p_source.path, abstract_functions);
 		collect_untyped_returns(parser.get_tree(), p_source.path, recording);
 	}
 	error = script->reload(true);
@@ -173,7 +294,11 @@ Error GritProjectCompiler::compile_script(const ScriptSource &p_source, LocalVec
 		ERR_PRINT(vformat("Grit: could not compile \"%s\".", p_source.path));
 		return error;
 	}
-	r_functions = recording.functions;
+	for (const GritFunction &function : recording.functions) {
+		if (!abstract_functions.has(GritScriptStripper::function_id(function.class_path, function.name))) {
+			r_functions.push_back(function);
+		}
+	}
 	return OK;
 }
 
@@ -222,10 +347,7 @@ Error GritProjectCompiler::compile(const HashSet<String> &p_paths, const String 
 			String stripped;
 			const Error strip_error = stripper.strip(source.path, source.code, strippable_functions(functions), stripped);
 			ERR_FAIL_COND_V_MSG(strip_error != OK, strip_error, vformat("Grit: could not strip \"%s\".", source.path));
-			for (GritFunction &function : functions) {
-				function.is_stripped = stripper.get_stripped().has(GritScriptStripper::function_id(function.class_path, function.name)) && !function.registry_key.contains(">");
-			}
-			r_report.stripped_function_count += stripper.get_stripped().size();
+			r_report.stripped_function_count += mark_stripped(stripper.get_stripped(), functions);
 			r_report.stripped_sources.insert(source.path, stripped);
 		}
 

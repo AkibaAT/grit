@@ -162,12 +162,19 @@ struct GritFunction {
 	int optional_parameter_count = 0;
 	int await_count = 0;
 	int rest_variable = -1;
+	// Capture count of each lambda, in compile order.
+	LocalVector<int> lambda_captures;
+	// Lambdas in default arguments come first.
+	int default_argument_lambda_count = 0;
 	bool is_stripped = false;
+	// Its stub is untyped, so attaching restores the types.
+	bool restores_types = false;
 	LocalVector<GritType> types;
 	LocalVector<GritVariable> variables;
 	LocalVector<Variant> constants;
 	LocalVector<Variant::Type> constant_types;
 	LocalVector<String> constant_initializers;
+	PackedStringArray preloads;
 	LocalVector<GritBlock> blocks;
 	String unsupported_reason;
 

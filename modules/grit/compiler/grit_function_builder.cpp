@@ -86,6 +86,30 @@ int GritFunctionBuilder::add_variable(GritVariable::Role p_role, const GDScriptD
 	return function.variables.size() - 1;
 }
 
+static void collect_preloads(const Variant &p_value, PackedStringArray &r_paths) {
+	if (p_value.get_type() == Variant::ARRAY) {
+		const Array array = p_value;
+		for (const Variant &element : array) {
+			collect_preloads(element, r_paths);
+		}
+	} else if (p_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary dictionary = p_value;
+		for (const KeyValue<Variant, Variant> &entry : dictionary) {
+			collect_preloads(entry.key, r_paths);
+			collect_preloads(entry.value, r_paths);
+		}
+	} else if (p_value.get_type() == Variant::OBJECT) {
+		const Resource *resource = Object::cast_to<Resource>(p_value.get_validated_object());
+		if (!resource || Object::cast_to<Script>(resource)) {
+			return;
+		}
+		const String path = resource->get_path();
+		if (!path.is_empty() && !path.contains("::") && !r_paths.has(path)) {
+			r_paths.push_back(path);
+		}
+	}
+}
+
 int GritFunctionBuilder::add_own_constant(const Variant &p_value) {
 	for (uint32_t i = 0; i < constant_values.size(); i++) {
 		if (constant_values[i].get_type() == p_value.get_type() && constant_values[i].identity_compare(p_value)) {
@@ -97,6 +121,7 @@ int GritFunctionBuilder::add_own_constant(const Variant &p_value) {
 	constant_values.push_back(p_value);
 	function.constants.push_back(primitive ? p_value : Variant());
 	function.constant_types.push_back(type);
+	collect_preloads(p_value, function.preloads);
 	function.constant_initializers.push_back(primitive ? String() : GritCppEmitter::constant_initializer(p_value));
 	return function.constants.size() - 1;
 }
@@ -304,7 +329,6 @@ void GritFunctionBuilder::begin(const String &p_script_path, const StringName &p
 	statement_start_index = 0;
 	body_started = false;
 	default_argument_count = 0;
-	lambda_count = 0;
 
 	function.script_path = p_script_path;
 	function.name = p_name;
@@ -445,6 +469,7 @@ void GritFunctionBuilder::open_default_argument() {
 
 void GritFunctionBuilder::end_parameters() {
 	current_block = 0;
+	function.default_argument_lambda_count = function.lambda_captures.size();
 }
 
 void GritFunctionBuilder::start_block() {
@@ -921,7 +946,8 @@ void GritFunctionBuilder::write_lambda(const Address &p_target, const Vector<Add
 	if (!resolve(p_target, statement.target) || !resolve_all(p_captures, statement.operands)) {
 		return;
 	}
-	statement.index = lambda_count++;
+	statement.index = function.lambda_captures.size();
+	function.lambda_captures.push_back(p_captures.size());
 	statement.validated = p_use_self;
 	append(statement);
 }

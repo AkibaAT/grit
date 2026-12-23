@@ -268,6 +268,9 @@ _FORCE_INLINE_ Variant no_script() {
 
 Variant load_resource(const String &p_path);
 Variant load_script(const GDScript *p_context, const String &p_reference);
+GDScriptDataType builtin_type(Variant::Type p_type, std::initializer_list<GDScriptDataType> p_elements = {});
+GDScriptDataType native_type(const StringName &p_class);
+GDScriptDataType script_type(const GDScript *p_context, const String &p_reference, const StringName &p_native_class);
 Variant native_class(const StringName &p_name);
 Variant engine_singleton(const StringName &p_name);
 Variant packed_array_constant(Variant::Type p_type, std::initializer_list<Variant> p_elements);

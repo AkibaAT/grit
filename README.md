@@ -207,8 +207,13 @@ You can use `--encrypt` as an argument when running the `setup` command or the `
 With the export preset option `grit/strip_scripts`, release exports no longer ship the code of functions that run
 natively. Grit replaces their bodies, including inline property setters and getters, with a stub that only keeps the
 declaration valid, both in `.gd` files and in scripts embedded in scenes and resources. Class structure, members,
-signals, constants and function signatures stay, because the engine and other scripts still need them. Functions that
-stay in the VM or contain lambdas keep their bodies.
+signals, constants and function signatures stay, because the engine and other scripts still need them. The stub of a
+function that creates lambdas declares them again, without their code and types; native code brings those along. The
+stub also repeats the paths the function preloads, so the resources still load together with the script.
+
+Some code stays readable: functions that stay in the VM, and the values of member variables and default arguments,
+including lambdas in them. Grit analyzes every stub during the export and names the functions it has to leave as they
+are.
 
 Stripping also replaces the readable `res://<file>::<function>:<line>` keys that map native code to scripts with short
 hashes, so the export template no longer reveals that map. Script paths and inner-class names can still appear where the
